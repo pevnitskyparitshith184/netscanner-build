@@ -1,0 +1,4 @@
+netscanner
+*.o
+ttygif/
+dist/

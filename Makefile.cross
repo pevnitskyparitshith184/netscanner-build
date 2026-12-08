@@ -1,0 +1,31 @@
+# Cross-compile statically linked NetScanner binaries (no external libs at link time).
+# Upstream: https://github.com/raresstefan14/NetScanner
+
+SRC     = src/main.c src/scanner.c src/utils.c src/threadpool.c src/cidr.c \
+          src/udp_scanner.c src/os_detect.c src/explain.c src/diff.c
+CFLAGS  = -Wall -Wextra -O2 -Iinclude
+LDFLAGS = -static -lpthread -ldl
+
+OUTDIR  ?= dist
+TARGETS = $(OUTDIR)/netscanner_linux_amd64 $(OUTDIR)/netscanner_linux_armv5
+
+.PHONY: all clean checksums
+
+all: $(TARGETS)
+
+$(OUTDIR):
+	mkdir -p $(OUTDIR)
+
+$(OUTDIR)/netscanner_linux_amd64: $(SRC) | $(OUTDIR)
+	gcc $(CFLAGS) $(LDFLAGS) -o $@ $(SRC)
+	strip $@
+
+$(OUTDIR)/netscanner_linux_armv5: $(SRC) | $(OUTDIR)
+	arm-linux-gnueabi-gcc $(CFLAGS) $(LDFLAGS) -o $@ $(SRC)
+	arm-linux-gnueabi-strip $@
+
+clean:
+	rm -rf $(OUTDIR)
+
+checksums: all
+	cd $(OUTDIR) && sha256sum netscanner_linux_* > checksums.txt
