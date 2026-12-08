@@ -1,7 +1,10 @@
 #ifndef THREADPOOL_H
 #define THREADPOOL_H
 
+#ifndef NETSCANNER_NO_PTHREAD
 #include <pthread.h>
+#endif
+
 #include "scanner.h"
 
 typedef struct Task {
@@ -14,15 +17,16 @@ typedef struct Task {
 } Task;
 
 typedef struct {
+#ifndef NETSCANNER_NO_PTHREAD
     pthread_t *threads;
+    pthread_mutex_t lock;
+    pthread_cond_t notify;
+#endif
     int thread_count;
 
     Task *queue_head;
     Task *queue_tail;
     int queue_size;
-
-    pthread_mutex_t lock;
-    pthread_cond_t notify;
 
     int shutdown;
     int completed;

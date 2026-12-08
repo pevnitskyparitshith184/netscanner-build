@@ -2,3 +2,4 @@ netscanner
 *.o
 ttygif/
 dist/
+toolchains/

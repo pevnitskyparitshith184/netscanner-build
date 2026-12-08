@@ -1,31 +1,115 @@
 # Cross-compile statically linked NetScanner binaries (no external libs at link time).
 # Upstream: https://github.com/raresstefan14/NetScanner
+#
+# ARMv5 BMC matrix targets (Linux 2.6.28): `make -f Makefile.cross armv5-matrix checksums`
+# Optional toolchains: run scripts/fetch-toolchains.sh first (musl + legacy glibc).
 
 SRC     = src/main.c src/scanner.c src/utils.c src/threadpool.c src/cidr.c \
           src/udp_scanner.c src/os_detect.c src/explain.c src/diff.c
-CFLAGS  = -Wall -Wextra -O2 -Iinclude
-LDFLAGS = -static -lpthread -ldl
+CFLAGS_BASE = -Wall -Wextra -O2 -Iinclude
+LDFLAGS_PTHREAD_DL = -static -lpthread -ldl
+LDFLAGS_PTHREAD    = -static -lpthread
+LDFLAGS_MUSL       = -static
 
 OUTDIR  ?= dist
-TARGETS = $(OUTDIR)/netscanner_linux_amd64 $(OUTDIR)/netscanner_linux_armv5
+TOOLCHAINS ?= toolchains
 
-.PHONY: all clean checksums
+# --- Host amd64 (baseline release) ---
+$(OUTDIR)/netscanner_linux_amd64: $(SRC) | $(OUTDIR)
+	gcc $(CFLAGS_BASE) $(LDFLAGS_PTHREAD_DL) -o $@ $(SRC)
+	strip $@
 
-all: $(TARGETS)
+# --- ARM: Debian cross GCC (glibc, current toolchain = v1.0.0-class build) ---
+ARM_GNU       ?= arm-linux-gnueabi-gcc
+ARM_GNU_STRIP ?= arm-linux-gnueabi-strip
+ARM_CFLAGS    ?=
+ARM_LDFLAGS   ?= $(LDFLAGS_PTHREAD_DL)
+
+$(OUTDIR)/netscanner_linux_armv5: $(SRC) | $(OUTDIR)
+	$(ARM_GNU) $(CFLAGS_BASE) $(ARM_CFLAGS) $(ARM_LDFLAGS) -o $@ $(SRC)
+	$(ARM_GNU_STRIP) $@
+
+# Explicit armv5te soft-float ABI (no Thumb-only codegen)
+$(OUTDIR)/netscanner_linux_armv5_soft: $(SRC) | $(OUTDIR)
+	$(ARM_GNU) $(CFLAGS_BASE) -march=armv5te -marm -mfloat-abi=soft $(ARM_LDFLAGS) -o $@ $(SRC)
+	$(ARM_GNU_STRIP) $@
+
+$(OUTDIR)/netscanner_linux_armv5_noldl: $(SRC) | $(OUTDIR)
+	$(ARM_GNU) $(CFLAGS_BASE) $(ARM_CFLAGS) $(LDFLAGS_PTHREAD) -o $@ $(SRC)
+	$(ARM_GNU_STRIP) $@
+
+$(OUTDIR)/netscanner_linux_armv5_nothread_glibc: $(SRC) | $(OUTDIR)
+	$(ARM_GNU) $(CFLAGS_BASE) $(ARM_CFLAGS) -DNETSCANNER_NO_PTHREAD $(LDFLAGS_PTHREAD) -o $@ $(SRC)
+	$(ARM_GNU_STRIP) $@
+
+# --- musl.cc armv5l cross ---
+MUSL_PREFIX ?= $(abspath $(TOOLCHAINS)/armv5l-linux-musleabi-cross/bin/armv5l-linux-musleabi-)
+MUSL_GCC    = $(MUSL_PREFIX)gcc
+MUSL_STRIP  = $(MUSL_PREFIX)strip
+# musl-cross defaults to static PIE; Linux 2.6.x BMC images often lack PIE support.
+MUSL_FLAGS  = -march=armv5te -marm -mfloat-abi=soft -static -Wl,-no-pie -fno-pie
+
+$(OUTDIR)/netscanner_linux_armv5_musl: $(SRC) | $(OUTDIR)
+	@test -x $(MUSL_GCC) || (echo "Missing $(MUSL_GCC); run scripts/fetch-toolchains.sh" && false)
+	$(MUSL_GCC) $(CFLAGS_BASE) $(MUSL_FLAGS) -lpthread -o $@ $(SRC)
+	$(MUSL_STRIP) $@
+
+$(OUTDIR)/netscanner_linux_armv5_musl_noldl: $(SRC) | $(OUTDIR)
+	@test -x $(MUSL_GCC) || (echo "Missing $(MUSL_GCC); run scripts/fetch-toolchains.sh" && false)
+	$(MUSL_GCC) $(CFLAGS_BASE) $(MUSL_FLAGS) -lpthread -o $@ $(SRC)
+	$(MUSL_STRIP) $@
+
+$(OUTDIR)/netscanner_linux_armv5_nothread_musl: $(SRC) | $(OUTDIR)
+	@test -x $(MUSL_GCC) || (echo "Missing $(MUSL_GCC); run scripts/fetch-toolchains.sh" && false)
+	$(MUSL_GCC) $(CFLAGS_BASE) $(MUSL_FLAGS) -DNETSCANNER_NO_PTHREAD -o $@ $(SRC)
+	$(MUSL_STRIP) $@
+
+# --- Legacy glibc (Bootlin 2018.11 armv5-eabi; older than Debian cross GCC 13) ---
+LEGACY_PREFIX ?= $(abspath $(TOOLCHAINS)/armv5-eabi--glibc--stable-2018.11-1/bin/arm-buildroot-linux-gnueabi-)
+LEGACY_GCC    = $(LEGACY_PREFIX)gcc
+LEGACY_STRIP  = $(LEGACY_PREFIX)strip
+
+$(OUTDIR)/netscanner_linux_armv5_glibc26: $(SRC) | $(OUTDIR)
+	@test -x $(LEGACY_GCC) || (echo "Missing $(LEGACY_GCC); run scripts/fetch-toolchains.sh" && false)
+	$(LEGACY_GCC) $(CFLAGS_BASE) -march=armv5te -marm -mfloat-abi=soft -static -pthread -o $@ $(SRC)
+	$(LEGACY_STRIP) $@
+
+ARMV5_ARTIFACTS = \
+	$(OUTDIR)/netscanner_linux_armv5 \
+	$(OUTDIR)/netscanner_linux_armv5_soft \
+	$(OUTDIR)/netscanner_linux_armv5_noldl \
+	$(OUTDIR)/netscanner_linux_armv5_musl \
+	$(OUTDIR)/netscanner_linux_armv5_musl_noldl \
+	$(OUTDIR)/netscanner_linux_armv5_nothread_musl \
+	$(OUTDIR)/netscanner_linux_armv5_nothread_glibc \
+	$(OUTDIR)/netscanner_linux_armv5_glibc26
+
+.PHONY: all armv5-matrix clean checksums verify-armv5 qemu-smoke-armv5
+
+all: $(OUTDIR)/netscanner_linux_amd64 $(OUTDIR)/netscanner_linux_armv5
+
+armv5-matrix: $(OUTDIR)/netscanner_linux_amd64 $(ARMV5_ARTIFACTS)
 
 $(OUTDIR):
 	mkdir -p $(OUTDIR)
 
-$(OUTDIR)/netscanner_linux_amd64: $(SRC) | $(OUTDIR)
-	gcc $(CFLAGS) $(LDFLAGS) -o $@ $(SRC)
-	strip $@
-
-$(OUTDIR)/netscanner_linux_armv5: $(SRC) | $(OUTDIR)
-	arm-linux-gnueabi-gcc $(CFLAGS) $(LDFLAGS) -o $@ $(SRC)
-	arm-linux-gnueabi-strip $@
-
 clean:
 	rm -rf $(OUTDIR)
 
-checksums: all
+checksums: armv5-matrix
 	cd $(OUTDIR) && sha256sum netscanner_linux_* > checksums.txt
+
+verify-armv5: armv5-matrix
+	@for f in $(ARMV5_ARTIFACTS); do \
+		echo "=== $$f ==="; \
+		file "$$f"; \
+		readelf -A "$$f" | grep -E 'Tag_CPU_arch|Tag_FP_arch|Tag_ABI_PCS_R9|Tag_ABI_PCS_GOT|Tag_THUMB|Tag_ARM_ISA'; \
+	done
+
+qemu-smoke-armv5: armv5-matrix
+	@command -v qemu-arm-static >/dev/null || (echo "Install qemu-user-static" && false)
+	@echo "--- qemu usage (glibc nothread) ---"
+	qemu-arm-static $(OUTDIR)/netscanner_linux_armv5_nothread_glibc 2>&1 | head -5
+	@echo "--- qemu scan localhost (glibc nothread) ---"
+	qemu-arm-static $(OUTDIR)/netscanner_linux_armv5_nothread_glibc -h 127.0.0.1 -p 80 -t 500 2>&1 | head -12
+	@echo "Note: musl static (non-PIE) binaries may SIGSEGV under qemu-user on Ubuntu; validate musl on the BMC."
