@@ -37,10 +37,25 @@ jobs:
 
       - name: Verify artifacts
         run: |
-          file dist/netscanner_linux_amd64 dist/netscanner_linux_armv5
-          ldd dist/netscanner_linux_amd64 2>&1 | grep -q "not a dynamic executable"
-          ldd dist/netscanner_linux_armv5 2>&1 | grep -q "not a dynamic executable"
-          readelf -A dist/netscanner_linux_armv5 | grep -q 'Tag_CPU_arch: v5T'
+          case "${GITHUB_REF}" in
+            refs/tags/v1.2.0-bmc-probes)
+              file dist/bmc_probe_a_syscall_ok dist/bmc_probe_b_musl_hello dist/bmc_probe_d_uclibc_hello
+              readelf -h dist/bmc_probe_a_syscall_ok | grep -q 'Type: *EXEC'
+              readelf -A dist/bmc_probe_d_uclibc_hello | grep -q 'Tag_CPU_arch: v5T'
+              ;;
+            refs/tags/v1.1.0-armv5-matrix)
+              file dist/netscanner_linux_amd64 dist/netscanner_linux_armv5
+              ldd dist/netscanner_linux_amd64 2>&1 | grep -q "not a dynamic executable"
+              ldd dist/netscanner_linux_armv5 2>&1 | grep -q "not a dynamic executable"
+              readelf -A dist/netscanner_linux_armv5 | grep -q 'Tag_CPU_arch: v5T'
+              ;;
+            *)
+              file dist/netscanner_linux_amd64 dist/netscanner_linux_armv5
+              ldd dist/netscanner_linux_amd64 2>&1 | grep -q "not a dynamic executable"
+              ldd dist/netscanner_linux_armv5 2>&1 | grep -q "not a dynamic executable"
+              readelf -A dist/netscanner_linux_armv5 | grep -q 'Tag_CPU_arch: v5T'
+              ;;
+          esac
 
       - name: Upload dist artifact
         uses: actions/upload-artifact@v4
