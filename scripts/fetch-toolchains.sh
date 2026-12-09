@@ -26,7 +26,11 @@ fetch_extract() {
 }
 
 fetch_extract "https://musl.cc/armv5l-linux-musleabi-cross.tgz" "armv5l-linux-musleabi-cross"
-# Older glibc than Ubuntu cross-GCC 13 (Linaro 4.9 tarballs moved); Bootlin 2018.11 ≈ glibc 2.27-era.
+# Oldest Bootlin armv5 **glibc** (2017.05 → glibc **2.24**); used for **dynamic** BMC builds.
+fetch_extract \
+  "https://toolchains.bootlin.com/downloads/releases/toolchains/armv5-eabi/tarballs/armv5-eabi--glibc--stable-2017.05-toolchains-1-1.tar.bz2" \
+  "armv5-eabi--glibc--stable"
+# Bootlin 2018.11 ≈ glibc 2.27-era (static matrix / probe C).
 fetch_extract \
   "https://toolchains.bootlin.com/downloads/releases/toolchains/armv5-eabi/tarballs/armv5-eabi--glibc--stable-2018.11-1.tar.bz2" \
   "armv5-eabi--glibc--stable-2018.11-1"

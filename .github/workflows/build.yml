@@ -16,7 +16,7 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y -qq gcc-arm-linux-gnueabi qemu-user-static
 
       - name: Fetch optional musl/Bootlin toolchains (matrix / BMC probe releases)
-        if: startsWith(github.ref, 'refs/tags/v1.1.0-armv5-matrix') || startsWith(github.ref, 'refs/tags/v1.2.0-bmc-probes')
+        if: startsWith(github.ref, 'refs/tags/v1.1.0-armv5-matrix') || startsWith(github.ref, 'refs/tags/v1.2')
         run: ./scripts/fetch-toolchains.sh
 
       - name: Build static binaries
@@ -26,7 +26,7 @@ jobs:
               make -f Makefile.cross armv5-matrix checksums verify-armv5 qemu-smoke-armv5
               cp TARGET_TRIAL.md dist/
               ;;
-            refs/tags/v1.2.0-bmc-probes)
+            refs/tags/v1.2.0-bmc-probes|refs/tags/v1.2.1-bmc-probes)
               make -f Makefile.cross bmc-probes checksums-bmc-probes verify-bmc-probes
               cp TRIAL.md dist/
               ;;
@@ -38,10 +38,11 @@ jobs:
       - name: Verify artifacts
         run: |
           case "${GITHUB_REF}" in
-            refs/tags/v1.2.0-bmc-probes)
-              file dist/bmc_probe_a_syscall_ok dist/bmc_probe_b_musl_hello dist/bmc_probe_d_uclibc_hello
+            refs/tags/v1.2.0-bmc-probes|refs/tags/v1.2.1-bmc-probes)
+              file dist/bmc_probe_a_syscall_ok dist/bmc_probe_e_glibc_dynamic_hello dist/netscanner_linux_armv5_nothread_dynamic_glibc
               readelf -h dist/bmc_probe_a_syscall_ok | grep -q 'Type: *EXEC'
-              readelf -A dist/bmc_probe_d_uclibc_hello | grep -q 'Tag_CPU_arch: v5T'
+              readelf -d dist/bmc_probe_e_glibc_dynamic_hello | grep -q 'libc.so.6'
+              readelf -A dist/bmc_probe_e_glibc_dynamic_hello | grep -q 'Tag_CPU_arch: v5T'
               ;;
             refs/tags/v1.1.0-armv5-matrix)
               file dist/netscanner_linux_amd64 dist/netscanner_linux_armv5
@@ -66,7 +67,7 @@ jobs:
       - name: Stage release docs (tags only)
         if: startsWith(github.ref, 'refs/tags/')
         run: |
-          if [[ "${GITHUB_REF}" == refs/tags/v1.2.0-bmc-probes ]]; then
+          if [[ "${GITHUB_REF}" == refs/tags/v1.2.0-bmc-probes || "${GITHUB_REF}" == refs/tags/v1.2.1-bmc-probes ]]; then
             cp TRIAL.md dist/
           else
             cp TARGET_TRIAL.md dist/ 2>/dev/null || true

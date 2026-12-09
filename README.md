@@ -250,7 +250,7 @@ Static Linux builds are published under [Releases](https://github.com/pevnitskyp
 | `netscanner_linux_amd64` | x86_64 | fully static (`gcc -static`) |
 | `netscanner_linux_armv5` | ARMv5TE (EABI5, soft-float) | fully static Debian cross glibc |
 
-**ARMv5 AMI BMC (Linux 2.6.28):** if the v1.1 matrix all SIGSEGV on your BMC, use release **`v1.2.0-bmc-probes`** and [`TRIAL.md`](TRIAL.md) (minimal **libc hello** probes + `netscanner_linux_armv5_nothread_uclibc`). Earlier matrix: **`v1.1.0-armv5-matrix`** / [`TARGET_TRIAL.md`](TARGET_TRIAL.md).
+**ARMv5 AMI BMC (Linux 2.6.28):** if static builds SIGSEGV but `/lib/libc.so.6` exists, use **`v1.2.1-bmc-probes`** / [`TRIAL.md`](TRIAL.md) (**dynamic glibc** hello + NetScanner). Older static probe release: **`v1.2.0-bmc-probes`**; matrix: **`v1.1.0-armv5-matrix`** / [`TARGET_TRIAL.md`](TARGET_TRIAL.md).
 
 **UPX:** armv5 binaries are shipped **uncompressed**. UPX was not applied (known segfault risk on old ARM/Linux targets; same class of issue as fscan-c UPX builds).
 

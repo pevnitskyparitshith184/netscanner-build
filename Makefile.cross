@@ -64,6 +64,16 @@ $(OUTDIR)/netscanner_linux_armv5_nothread_musl: $(SRC) | $(OUTDIR)
 	$(MUSL_GCC) $(CFLAGS_BASE) $(MUSL_FLAGS) -DNETSCANNER_NO_PTHREAD -o $@ $(SRC)
 	$(MUSL_STRIP) $@
 
+# --- Bootlin glibc 2017.05 (glibc 2.24; dynamic link against on-image libc.so.6) ---
+DYN_GLIBC_PREFIX ?= $(abspath $(TOOLCHAINS)/armv5-eabi--glibc--stable/bin/arm-buildroot-linux-gnueabi-)
+DYN_GLIBC_GCC    = $(DYN_GLIBC_PREFIX)gcc
+DYN_GLIBC_STRIP  = $(DYN_GLIBC_PREFIX)strip
+# Default EABI5 soft-float dynamic linker on ARM 32-bit glibc roots.
+DYN_GLIBC_FLAGS  = -march=armv5te -marm -mfloat-abi=soft \
+	-Wl,-dynamic-linker=/lib/ld-linux.so.3
+LDFLAGS_DYN_PTHREAD_DL = -pthread -ldl
+LDFLAGS_DYN_PTHREAD    = -pthread
+
 # --- Legacy glibc (Bootlin 2018.11 armv5-eabi; older than Debian cross GCC 13) ---
 LEGACY_PREFIX ?= $(abspath $(TOOLCHAINS)/armv5-eabi--glibc--stable-2018.11-1/bin/arm-buildroot-linux-gnueabi-)
 LEGACY_GCC    = $(LEGACY_PREFIX)gcc
@@ -110,12 +120,30 @@ $(OUTDIR)/bmc_probe_d_uclibc_hello: $(PROBE_HELLO) | $(OUTDIR)
 	$(UCLIBC_GCC) $(CFLAGS_BASE) $(UCLIBC_FLAGS) -o $@ $(PROBE_HELLO)
 	$(UCLIBC_STRIP) $@
 
+$(OUTDIR)/bmc_probe_e_glibc_dynamic_hello: $(PROBE_HELLO) | $(OUTDIR)
+	@test -x $(DYN_GLIBC_GCC) || (echo "Missing $(DYN_GLIBC_GCC); run scripts/fetch-toolchains.sh" && false)
+	$(DYN_GLIBC_GCC) $(CFLAGS_BASE) $(DYN_GLIBC_FLAGS) -o $@ $(PROBE_HELLO)
+	$(DYN_GLIBC_STRIP) $@
+
+$(OUTDIR)/netscanner_linux_armv5_dynamic_glibc: $(SRC) | $(OUTDIR)
+	@test -x $(DYN_GLIBC_GCC) || (echo "Missing $(DYN_GLIBC_GCC); run scripts/fetch-toolchains.sh" && false)
+	$(DYN_GLIBC_GCC) $(CFLAGS_BASE) $(DYN_GLIBC_FLAGS) $(LDFLAGS_DYN_PTHREAD_DL) -o $@ $(SRC)
+	$(DYN_GLIBC_STRIP) $@
+
+$(OUTDIR)/netscanner_linux_armv5_nothread_dynamic_glibc: $(SRC) | $(OUTDIR)
+	@test -x $(DYN_GLIBC_GCC) || (echo "Missing $(DYN_GLIBC_GCC); run scripts/fetch-toolchains.sh" && false)
+	$(DYN_GLIBC_GCC) $(CFLAGS_BASE) $(DYN_GLIBC_FLAGS) -DNETSCANNER_NO_PTHREAD -o $@ $(SRC)
+	$(DYN_GLIBC_STRIP) $@
+
 BMC_PROBE_ARTIFACTS = \
 	$(OUTDIR)/bmc_probe_a_syscall_ok \
 	$(OUTDIR)/bmc_probe_b_musl_hello \
 	$(OUTDIR)/bmc_probe_c_glibc26_hello \
 	$(OUTDIR)/bmc_probe_d_uclibc_hello \
-	$(OUTDIR)/netscanner_linux_armv5_nothread_uclibc
+	$(OUTDIR)/bmc_probe_e_glibc_dynamic_hello \
+	$(OUTDIR)/netscanner_linux_armv5_nothread_uclibc \
+	$(OUTDIR)/netscanner_linux_armv5_dynamic_glibc \
+	$(OUTDIR)/netscanner_linux_armv5_nothread_dynamic_glibc
 
 ARMV5_ARTIFACTS = \
 	$(OUTDIR)/netscanner_linux_armv5 \
@@ -147,11 +175,18 @@ checksums: armv5-matrix
 checksums-bmc-probes: bmc-probes
 	@cd $(OUTDIR) && { \
 		echo '# sizes (bytes)'; \
-		for f in bmc_probe_* netscanner_linux_armv5_nothread_uclibc; do \
+		for f in bmc_probe_* netscanner_linux_armv5_*dynamic_glibc netscanner_linux_armv5_nothread_uclibc; do \
 			test -f "$$f" && printf '%s %s\n' "$$(wc -c <"$$f" | tr -d ' ')" "$$f"; \
 		done; \
 		echo '# sha256'; \
-		sha256sum bmc_probe_* netscanner_linux_armv5_nothread_uclibc; \
+		sha256sum bmc_probe_* netscanner_linux_armv5_*dynamic_glibc netscanner_linux_armv5_nothread_uclibc; \
+		echo '# dynamic GLIBC_* symbol versions (highest required per binary)'; \
+		for f in bmc_probe_e_glibc_dynamic_hello netscanner_linux_armv5_nothread_dynamic_glibc netscanner_linux_armv5_dynamic_glibc; do \
+			if test -f "$$f"; then \
+				echo "## $$f"; \
+				strings "$$f" | grep '^GLIBC_' | sort -Vu | tail -5; \
+			fi; \
+		done; \
 	} > checksums.txt
 
 verify-armv5: armv5-matrix
@@ -167,6 +202,7 @@ verify-bmc-probes: bmc-probes
 		file "$$f"; \
 		readelf -h "$$f" | grep -E 'Type:|Machine:'; \
 		readelf -A "$$f" 2>/dev/null | grep -E 'Tag_CPU_arch|Tag_FP_arch|Tag_THUMB' || true; \
+		readelf -d "$$f" 2>/dev/null | grep -E 'NEEDED|INTERP' || true; \
 		ls -l "$$f"; \
 	done
 

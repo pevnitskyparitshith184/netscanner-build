@@ -1,63 +1,86 @@
-# ARMv5 AMI BMC (Linux 2.6.28) — libc probe release `v1.2.0-bmc-probes`
+# ARMv5 AMI BMC (Linux 2.6.28) — release `v1.2.1-bmc-probes`
 
 Target: **15.108.5.117** — **ARM926EJ-S** / **armv5tejl**, kernel **2.6.28.10-ami**.
 
-**v1.1 matrix result:** all full `netscanner_linux_armv5_*` variants **SIGSEGV** on first instruction in libc/CRT (including `netscanner_linux_armv5_nothread_musl`). **Probe A** (syscall-only write) **works**.
+## On-device libc (confirmed)
 
-This release ships **minimal static ELFs** (all **non-PIE**, `-march=armv5te -mfloat-abi=soft -marm`) to isolate **which libc** can start on the BMC.
+```sh
+ls /lib/libc.so*
+```
 
-## Try order (on BMC)
+Reports **`/lib/libc.so.6` only** — the BMC runs **dynamic glibc**, not a uClibc-only rootfs. Static musl/glibc builds can **SIGSEGV** in CRT even when the image’s **shared** glibc would work.
 
-| Step | Binary | What it tests |
-|------|--------|----------------|
-| **A** *(confirm)* | `bmc_probe_a_syscall_ok` | Raw **write(2)+exit** — no libc *(you already passed)* |
-| **1** | `bmc_probe_b_musl_hello` | **musl** CRT + one `printf` |
-| **2** | `bmc_probe_d_uclibc_hello` | **uClibc** (Bootlin 2017.05) CRT + one `printf` |
-| **3** | `netscanner_linux_armv5_nothread_uclibc` | Full **NetScanner** linked **uClibc**, `NETSCANNER_NO_PTHREAD` |
-| *(optional)* | `bmc_probe_c_glibc26_hello` | Older **glibc** (~2.27 static) + `printf` — compare if B/D differ |
+**Measure glibc on the BMC** (no `file` required):
+
+```sh
+strings /lib/libc.so.6 | grep -E 'GNU C Library|version 2\.'
+# optional: highest GLIBC_* the device libc exports
+strings /lib/libc.so.6 | grep '^GLIBC_' | sort -Vu | tail -5
+```
+
+Note the reported version (often **2.3–2.11** on 2.6.28-era AMI images). Our dynamic builds use Bootlin **2017.05** (link against glibc **2.24** *toolchain*). They need only the **`GLIBC_*` symbols** present in your binary — compare with:
+
+```sh
+strings /var/tmp/bmc_probe_e_glibc_dynamic_hello | grep '^GLIBC_' | sort -Vu | tail -3
+```
+
+If the binary needs e.g. `GLIBC_2.24` but the BMC libc only provides up to `GLIBC_2.7`, the dynamic loader prints a **version not found** error (not always SIGSEGV). Send both `strings` outputs.
+
+## Try order (prioritized)
+
+| Step | Binary | Link mode | What it tests |
+|------|--------|-----------|----------------|
+| **A** *(done)* | `bmc_probe_a_syscall_ok` | syscall only | CPU + loader independent of libc |
+| **1** | `bmc_probe_e_glibc_dynamic_hello` | **dynamic glibc** | `printf` via **`/lib/libc.so.6`** + **`/lib/ld-linux.so.3`** |
+| **2** | `netscanner_linux_armv5_nothread_dynamic_glibc` | **dynamic glibc** | Full NetScanner, `NETSCANNER_NO_PTHREAD` |
+| **3** | `netscanner_linux_armv5_dynamic_glibc` | **dynamic glibc** + pthread | If #2 works and you need threads |
+| *(compare static)* | `bmc_probe_b_musl_hello` | static musl | Same as v1.2.0 — likely SEGV on this image |
+| *(compare static)* | `bmc_probe_d_uclibc_hello` | static uClibc | Wrong libc family if only `libc.so.6` on disk |
+| *(optional)* | `bmc_probe_c_glibc26_hello` | static glibc 2.27 | CRT isolation |
+
+**Do not set `LD_LIBRARY_PATH`** unless step **1** fails with “not found” for `libc.so.6` or `ld-linux.so.3` *and* those files exist under `/lib` (they should). Default dynamic linking must resolve:
+
+- interpreter: **`/lib/ld-linux.so.3`**
+- libc: **`/lib/libc.so.6`**
 
 ## Commands
 
-Upload all files to `/var/tmp/` then:
-
 ```sh
-chmod 755 /var/tmp/bmc_probe_b_musl_hello /var/tmp/bmc_probe_d_uclibc_hello /var/tmp/netscanner_linux_armv5_nothread_uclibc
-/var/tmp/bmc_probe_b_musl_hello; echo rc=$?
-/var/tmp/bmc_probe_d_uclibc_hello; echo rc=$?
-/var/tmp/netscanner_linux_armv5_nothread_uclibc; echo rc=$?
+chmod 755 /var/tmp/bmc_probe_e_glibc_dynamic_hello \
+  /var/tmp/netscanner_linux_armv5_nothread_dynamic_glibc \
+  /var/tmp/netscanner_linux_armv5_dynamic_glibc
+/var/tmp/bmc_probe_e_glibc_dynamic_hello; echo rc=$?
+/var/tmp/netscanner_linux_armv5_nothread_dynamic_glibc; echo rc=$?
 ```
 
-Optional glibc hello:
+If step **2** prints **Usage** and exits **1**:
 
 ```sh
-/var/tmp/bmc_probe_c_glibc26_hello; echo rc=$?
+/var/tmp/netscanner_linux_armv5_nothread_dynamic_glibc -h 127.0.0.1 -p 80 -t 500
 ```
 
-If step **3** prints **Usage** and exits **1** (no args), run a scan:
+Only if the loader cannot find libraries (unusual on this image):
 
 ```sh
-/var/tmp/netscanner_linux_armv5_nothread_uclibc -h 127.0.0.1 -p 80 -t 500
+LD_LIBRARY_PATH=/lib /var/tmp/bmc_probe_e_glibc_dynamic_hello; echo rc=$?
 ```
 
 ## How to read outcomes
 
 | Result | Meaning |
 |--------|---------|
-| **A ok, B SEGV** | CPU/link flags OK; **musl static CRT** incompatible with this 2.6.28 image → prefer **uClibc** build (step 2–3). |
-| **B ok** | **musl** can run user programs here → v1.1 musl NetScanner crash is likely **our binary size/init**, not musl itself; still try **E** if musl NetScanner failed. |
-| **D ok, B SEGV** | **uClibc** matches BMC userspace; use **`netscanner_linux_armv5_nothread_uclibc`**. |
-| **D SEGV** | Neither musl nor this uClibc CRT runs — report `echo rc=$?` for B and D; may need **dynamic** link against BMC `/lib` or even older uClibc. |
-| **E ok (usage)** | Fixed: ship **uClibc nothread** as primary armv5 BMC binary. |
-| **C ok, B/D SEGV** | Only older **glibc** static works — retry v1.1 `netscanner_linux_armv5_glibc26` / nothread glibc variants. |
+| **E ok (prints hello)** | Use **dynamic glibc** NetScanner builds; static matrix is the wrong link model for this BMC. |
+| **E fails: GLIBC_2.xx not found** | On-device glibc is **older** than our symbol floor; report BMC `strings /lib/libc.so.6` + binary `GLIBC_*` tail from `checksums.txt` — next build needs an older sysroot or on-device toolchain. |
+| **E SEGV, static B/D SEGV** | Unlikely pure libc mismatch; may be **interpreter/ABI** — report whether `/lib/ld-linux.so.3` exists: `ls -l /lib/ld-linux*`. |
+| **nothread dynamic ok** | Ship **`netscanner_linux_armv5_nothread_dynamic_glibc`** as primary armv5 BMC binary. |
 
-## Build flags (repro)
+## Build summary
 
-| Artifact | Toolchain |
-|----------|-----------|
-| `bmc_probe_a_syscall_ok` | Debian `arm-linux-gnueabi-gcc`, `-nostdlib -static` |
-| `bmc_probe_b_musl_hello` | musl.cc armv5l, `-static -Wl,-no-pie -fno-pie` |
-| `bmc_probe_c_glibc26_hello` | Bootlin glibc 2018.11 static |
-| `bmc_probe_d_uclibc_hello` | Bootlin uClibc **2017.05** stable static |
-| `netscanner_linux_armv5_nothread_uclibc` | Bootlin uClibc 2017.05, `-DNETSCANNER_NO_PTHREAD` |
+| Artifact | Toolchain | Link |
+|----------|-----------|------|
+| `bmc_probe_e_glibc_dynamic_hello` | Bootlin glibc **2017.05** (glibc 2.24) | **dynamic**, `-march=armv5te -mfloat-abi=soft -marm` |
+| `netscanner_linux_armv5_nothread_dynamic_glibc` | same | **dynamic**, `-DNETSCANNER_NO_PTHREAD` |
+| `netscanner_linux_armv5_dynamic_glibc` | same | **dynamic**, `-pthread -ldl` |
+| `bmc_probe_b_musl_hello` / `bmc_probe_d_uclibc_hello` | musl / uClibc | **static** (comparison) |
 
-See `dist/checksums.txt` for **byte sizes** and **SHA-256**. Project notes: `docs/netscanner-armv5-bmc-fix-matrix.md` in the Grok Build store.
+See `dist/checksums.txt` for sizes, SHA-256, and **GLIBC_\*** symbol tails. Project notes: Grok Build store `docs/netscanner-armv5-bmc-fix-matrix.md`.
