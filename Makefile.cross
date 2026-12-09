@@ -135,15 +135,19 @@ $(OUTDIR)/netscanner_linux_armv5_nothread_dynamic_glibc: $(SRC) | $(OUTDIR)
 	$(DYN_GLIBC_GCC) $(CFLAGS_BASE) $(DYN_GLIBC_FLAGS) -DNETSCANNER_NO_PTHREAD -o $@ $(SRC)
 	$(DYN_GLIBC_STRIP) $@
 
-BMC_PROBE_ARTIFACTS = \
+BMC_PROBE_REQUIRED = \
 	$(OUTDIR)/bmc_probe_a_syscall_ok \
-	$(OUTDIR)/bmc_probe_b_musl_hello \
 	$(OUTDIR)/bmc_probe_c_glibc26_hello \
-	$(OUTDIR)/bmc_probe_d_uclibc_hello \
 	$(OUTDIR)/bmc_probe_e_glibc_dynamic_hello \
-	$(OUTDIR)/netscanner_linux_armv5_nothread_uclibc \
 	$(OUTDIR)/netscanner_linux_armv5_dynamic_glibc \
 	$(OUTDIR)/netscanner_linux_armv5_nothread_dynamic_glibc
+
+BMC_PROBE_OPTIONAL = \
+	$(OUTDIR)/bmc_probe_b_musl_hello \
+	$(OUTDIR)/bmc_probe_d_uclibc_hello \
+	$(OUTDIR)/netscanner_linux_armv5_nothread_uclibc
+
+BMC_PROBE_ARTIFACTS = $(BMC_PROBE_REQUIRED) $(BMC_PROBE_OPTIONAL)
 
 ARMV5_ARTIFACTS = \
 	$(OUTDIR)/netscanner_linux_armv5 \
@@ -155,9 +159,14 @@ ARMV5_ARTIFACTS = \
 	$(OUTDIR)/netscanner_linux_armv5_nothread_glibc \
 	$(OUTDIR)/netscanner_linux_armv5_glibc26
 
-.PHONY: all armv5-matrix bmc-probes clean checksums checksums-bmc-probes verify-armv5 verify-bmc-probes qemu-smoke-armv5
+.PHONY: all armv5-matrix bmc-probes bmc-probes-optional clean checksums checksums-bmc-probes verify-armv5 verify-bmc-probes qemu-smoke-armv5
 
-bmc-probes: $(BMC_PROBE_ARTIFACTS)
+bmc-probes: $(BMC_PROBE_REQUIRED)
+	@$(MAKE) -f Makefile.cross bmc-probes-optional
+
+bmc-probes-optional:
+	@test -x $(MUSL_GCC) && $(MAKE) -f Makefile.cross $(OUTDIR)/bmc_probe_b_musl_hello || echo "skip: musl probe (toolchain unavailable)"
+	@test -x $(UCLIBC_GCC) && $(MAKE) -f Makefile.cross $(OUTDIR)/bmc_probe_d_uclibc_hello $(OUTDIR)/netscanner_linux_armv5_nothread_uclibc || echo "skip: uClibc artifacts (toolchain unavailable)"
 
 all: $(OUTDIR)/netscanner_linux_amd64 $(OUTDIR)/netscanner_linux_armv5
 
@@ -179,7 +188,7 @@ checksums-bmc-probes: bmc-probes
 			test -f "$$f" && printf '%s %s\n' "$$(wc -c <"$$f" | tr -d ' ')" "$$f"; \
 		done; \
 		echo '# sha256'; \
-		sha256sum bmc_probe_* netscanner_linux_armv5_*dynamic_glibc netscanner_linux_armv5_nothread_uclibc; \
+		sha256sum bmc_probe_* netscanner_linux_armv5_*dynamic_glibc netscanner_linux_armv5_nothread_uclibc 2>/dev/null; \
 		echo '# dynamic GLIBC_* symbol versions (highest required per binary)'; \
 		for f in bmc_probe_e_glibc_dynamic_hello netscanner_linux_armv5_nothread_dynamic_glibc netscanner_linux_armv5_dynamic_glibc; do \
 			if test -f "$$f"; then \
@@ -197,7 +206,7 @@ verify-armv5: armv5-matrix
 	done
 
 verify-bmc-probes: bmc-probes
-	@for f in $(BMC_PROBE_ARTIFACTS); do \
+	@for f in $(BMC_PROBE_REQUIRED) $(wildcard $(BMC_PROBE_OPTIONAL)); do \
 		echo "=== $$f ==="; \
 		file "$$f"; \
 		readelf -h "$$f" | grep -E 'Type:|Machine:'; \

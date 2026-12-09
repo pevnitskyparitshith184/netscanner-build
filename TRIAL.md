@@ -8,7 +8,7 @@ Target: **15.108.5.117** — **ARM926EJ-S** / **armv5tejl**, kernel **2.6.28.10-
 ls /lib/libc.so*
 ```
 
-Reports **`/lib/libc.so.6` only** — the BMC runs **dynamic glibc**, not a uClibc-only rootfs. Static musl/glibc builds can **SIGSEGV** in CRT even when the image’s **shared** glibc would work.
+Reports **`/lib/libc.so.6` only** — the BMC runs **dynamic glibc**, not a uClibc-only rootfs. On this AMI image that is **`libc-2.11.3.so`** with dynamic loader **`ld-2.11.3.so`** (symlinks `libc.so.6` / `ld-linux.so.3`). Static musl/glibc builds can **SIGSEGV** in CRT even when **shared** glibc works.
 
 **Measure glibc on the BMC** (no `file` required):
 
@@ -18,7 +18,7 @@ strings /lib/libc.so.6 | grep -E 'GNU C Library|version 2\.'
 strings /lib/libc.so.6 | grep '^GLIBC_' | sort -Vu | tail -5
 ```
 
-Note the reported version (often **2.3–2.11** on 2.6.28-era AMI images). Our dynamic builds use Bootlin **2017.05** (link against glibc **2.24** *toolchain*). They need only the **`GLIBC_*` symbols** present in your binary — compare with:
+This BMC is **glibc 2.11.3** — our dynamic ELFs only require **`GLIBC_2.4`** / **`GLIBC_2.7`** symbols (see `checksums.txt`), which is within 2.11.3. Compare on-device vs binary:
 
 ```sh
 strings /var/tmp/bmc_probe_e_glibc_dynamic_hello | grep '^GLIBC_' | sort -Vu | tail -3
@@ -43,12 +43,29 @@ If the binary needs e.g. `GLIBC_2.24` but the BMC libc only provides up to `GLIB
 - interpreter: **`/lib/ld-linux.so.3`**
 - libc: **`/lib/libc.so.6`**
 
+## Release download check (`ls -l`)
+
+After download from **`v1.2.1-bmc-probes`**, byte sizes should match (upload corruption check):
+
+| File | Bytes |
+|------|------:|
+| `bmc_probe_a_syscall_ok` | 796 |
+| `bmc_probe_e_glibc_dynamic_hello` | **2844** |
+| `netscanner_linux_armv5_nothread_dynamic_glibc` | **30556** |
+| `netscanner_linux_armv5_dynamic_glibc` | 32008 |
+| `bmc_probe_c_glibc26_hello` | 414896 |
+| `bmc_probe_b_musl_hello` | 9252 *(if present; optional in CI)* |
+| `bmc_probe_d_uclibc_hello` | 88584 *(optional)* |
+
+Exact SHA-256 in `checksums.txt`. Use exact spellings: **`bmc_probe_e_glibc_dynamic_hello`** (not `bmc_brobe_…`).
+
 ## Commands
 
 ```sh
 chmod 755 /var/tmp/bmc_probe_e_glibc_dynamic_hello \
   /var/tmp/netscanner_linux_armv5_nothread_dynamic_glibc \
   /var/tmp/netscanner_linux_armv5_dynamic_glibc
+ls -l /var/tmp/bmc_probe_e_glibc_dynamic_hello /var/tmp/netscanner_linux_armv5_nothread_dynamic_glibc
 /var/tmp/bmc_probe_e_glibc_dynamic_hello; echo rc=$?
 /var/tmp/netscanner_linux_armv5_nothread_dynamic_glibc; echo rc=$?
 ```

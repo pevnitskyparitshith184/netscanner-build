@@ -17,7 +17,18 @@ jobs:
 
       - name: Fetch optional musl/Bootlin toolchains (matrix / BMC probe releases)
         if: startsWith(github.ref, 'refs/tags/v1.1.0-armv5-matrix') || startsWith(github.ref, 'refs/tags/v1.2')
-        run: ./scripts/fetch-toolchains.sh
+        run: |
+          case "${GITHUB_REF}" in
+            refs/tags/v1.1.0-armv5-matrix)
+              ./scripts/fetch-toolchains.sh matrix
+              ;;
+            refs/tags/v1.2*|refs/tags/v1.2.0-bmc-probes|refs/tags/v1.2.1-bmc-probes)
+              ./scripts/fetch-toolchains.sh bmc-probes-ci
+              ;;
+            *)
+              ./scripts/fetch-toolchains.sh all || ./scripts/fetch-toolchains.sh bmc-probes-ci
+              ;;
+          esac
 
       - name: Build static binaries
         run: |
