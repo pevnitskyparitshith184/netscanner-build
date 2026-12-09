@@ -30,5 +30,9 @@ fetch_extract "https://musl.cc/armv5l-linux-musleabi-cross.tgz" "armv5l-linux-mu
 fetch_extract \
   "https://toolchains.bootlin.com/downloads/releases/toolchains/armv5-eabi/tarballs/armv5-eabi--glibc--stable-2018.11-1.tar.bz2" \
   "armv5-eabi--glibc--stable-2018.11-1"
+# Oldest stable Bootlin armv5 uClibc (matches ~2016 BMC rootfs era).
+fetch_extract \
+  "https://toolchains.bootlin.com/downloads/releases/toolchains/armv5-eabi/tarballs/armv5-eabi--uclibc--stable-2017.05-toolchains-1-1.tar.bz2" \
+  "armv5-eabi--uclibc--stable"
 
 echo "Toolchains ready under $TC"

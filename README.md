@@ -250,7 +250,7 @@ Static Linux builds are published under [Releases](https://github.com/pevnitskyp
 | `netscanner_linux_amd64` | x86_64 | fully static (`gcc -static`) |
 | `netscanner_linux_armv5` | ARMv5TE (EABI5, soft-float) | fully static Debian cross glibc |
 
-**ARMv5 AMI BMC (Linux 2.6.28):** see release **`v1.1.0-armv5-matrix`** and [`TARGET_TRIAL.md`](TARGET_TRIAL.md) for multiple hypothesis-isolating binaries (`*_musl`, `*_nothread_*`, `*_glibc26`, `*_soft`, `*_noldl`).
+**ARMv5 AMI BMC (Linux 2.6.28):** if the v1.1 matrix all SIGSEGV on your BMC, use release **`v1.2.0-bmc-probes`** and [`TRIAL.md`](TRIAL.md) (minimal **libc hello** probes + `netscanner_linux_armv5_nothread_uclibc`). Earlier matrix: **`v1.1.0-armv5-matrix`** / [`TARGET_TRIAL.md`](TARGET_TRIAL.md).
 
 **UPX:** armv5 binaries are shipped **uncompressed**. UPX was not applied (known segfault risk on old ARM/Linux targets; same class of issue as fscan-c UPX builds).
 
@@ -260,6 +260,8 @@ Static Linux builds are published under [Releases](https://github.com/pevnitskyp
 sudo apt-get install -y gcc-arm-linux-gnueabi qemu-user-static
 ./scripts/fetch-toolchains.sh   # optional: musl + Bootlin legacy glibc
 make -f Makefile.cross armv5-matrix checksums verify-armv5
+./scripts/fetch-toolchains.sh   # once, for musl/Bootlin/uClibc
+make -f Makefile.cross bmc-probes checksums-bmc-probes verify-bmc-probes
 ```
 
 Binaries land in `dist/`. See `UPSTREAM.md` for the vendored upstream commit.

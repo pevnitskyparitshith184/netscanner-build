@@ -74,6 +74,49 @@ $(OUTDIR)/netscanner_linux_armv5_glibc26: $(SRC) | $(OUTDIR)
 	$(LEGACY_GCC) $(CFLAGS_BASE) -march=armv5te -marm -mfloat-abi=soft -static -pthread -o $@ $(SRC)
 	$(LEGACY_STRIP) $@
 
+# --- uClibc (Bootlin 2017.05 stable; static libc for Linux 2.6.x BMC images) ---
+UCLIBC_PREFIX ?= $(abspath $(TOOLCHAINS)/armv5-eabi--uclibc--stable/bin/arm-buildroot-linux-uclibcgnueabi-)
+UCLIBC_GCC    = $(UCLIBC_PREFIX)gcc
+UCLIBC_STRIP  = $(UCLIBC_PREFIX)strip
+UCLIBC_FLAGS  = -march=armv5te -marm -mfloat-abi=soft -static
+
+$(OUTDIR)/netscanner_linux_armv5_nothread_uclibc: $(SRC) | $(OUTDIR)
+	@test -x $(UCLIBC_GCC) || (echo "Missing $(UCLIBC_GCC); run scripts/fetch-toolchains.sh" && false)
+	$(UCLIBC_GCC) $(CFLAGS_BASE) $(UCLIBC_FLAGS) -DNETSCANNER_NO_PTHREAD -o $@ $(SRC)
+	$(UCLIBC_STRIP) $@
+
+# --- BMC libc isolation probes (v1.2.0-bmc-probes) ---
+PROBE_FLAGS_ARM = -march=armv5te -marm -mfloat-abi=soft
+PROBE_HELLO     = probes/hello_printf.c
+PROBE_SYSCALL   = probes/syscall_ok.c
+
+$(OUTDIR)/bmc_probe_a_syscall_ok: $(PROBE_SYSCALL) | $(OUTDIR)
+	$(ARM_GNU) $(PROBE_FLAGS_ARM) -nostdlib -static -Wl,-e,_start -fno-pie -Wl,-no-pie \
+		-o $@ $(PROBE_SYSCALL)
+	$(ARM_GNU_STRIP) $@
+
+$(OUTDIR)/bmc_probe_b_musl_hello: $(PROBE_HELLO) | $(OUTDIR)
+	@test -x $(MUSL_GCC) || (echo "Missing $(MUSL_GCC); run scripts/fetch-toolchains.sh" && false)
+	$(MUSL_GCC) $(CFLAGS_BASE) $(MUSL_FLAGS) -o $@ $(PROBE_HELLO)
+	$(MUSL_STRIP) $@
+
+$(OUTDIR)/bmc_probe_c_glibc26_hello: $(PROBE_HELLO) | $(OUTDIR)
+	@test -x $(LEGACY_GCC) || (echo "Missing $(LEGACY_GCC); run scripts/fetch-toolchains.sh" && false)
+	$(LEGACY_GCC) $(CFLAGS_BASE) $(PROBE_FLAGS_ARM) -static -o $@ $(PROBE_HELLO)
+	$(LEGACY_STRIP) $@
+
+$(OUTDIR)/bmc_probe_d_uclibc_hello: $(PROBE_HELLO) | $(OUTDIR)
+	@test -x $(UCLIBC_GCC) || (echo "Missing $(UCLIBC_GCC); run scripts/fetch-toolchains.sh" && false)
+	$(UCLIBC_GCC) $(CFLAGS_BASE) $(UCLIBC_FLAGS) -o $@ $(PROBE_HELLO)
+	$(UCLIBC_STRIP) $@
+
+BMC_PROBE_ARTIFACTS = \
+	$(OUTDIR)/bmc_probe_a_syscall_ok \
+	$(OUTDIR)/bmc_probe_b_musl_hello \
+	$(OUTDIR)/bmc_probe_c_glibc26_hello \
+	$(OUTDIR)/bmc_probe_d_uclibc_hello \
+	$(OUTDIR)/netscanner_linux_armv5_nothread_uclibc
+
 ARMV5_ARTIFACTS = \
 	$(OUTDIR)/netscanner_linux_armv5 \
 	$(OUTDIR)/netscanner_linux_armv5_soft \
@@ -84,7 +127,9 @@ ARMV5_ARTIFACTS = \
 	$(OUTDIR)/netscanner_linux_armv5_nothread_glibc \
 	$(OUTDIR)/netscanner_linux_armv5_glibc26
 
-.PHONY: all armv5-matrix clean checksums verify-armv5 qemu-smoke-armv5
+.PHONY: all armv5-matrix bmc-probes clean checksums checksums-bmc-probes verify-armv5 verify-bmc-probes qemu-smoke-armv5
+
+bmc-probes: $(BMC_PROBE_ARTIFACTS)
 
 all: $(OUTDIR)/netscanner_linux_amd64 $(OUTDIR)/netscanner_linux_armv5
 
@@ -99,11 +144,30 @@ clean:
 checksums: armv5-matrix
 	cd $(OUTDIR) && sha256sum netscanner_linux_* > checksums.txt
 
+checksums-bmc-probes: bmc-probes
+	@cd $(OUTDIR) && { \
+		echo '# sizes (bytes)'; \
+		for f in bmc_probe_* netscanner_linux_armv5_nothread_uclibc; do \
+			test -f "$$f" && printf '%s %s\n' "$$(wc -c <"$$f" | tr -d ' ')" "$$f"; \
+		done; \
+		echo '# sha256'; \
+		sha256sum bmc_probe_* netscanner_linux_armv5_nothread_uclibc; \
+	} > checksums.txt
+
 verify-armv5: armv5-matrix
 	@for f in $(ARMV5_ARTIFACTS); do \
 		echo "=== $$f ==="; \
 		file "$$f"; \
 		readelf -A "$$f" | grep -E 'Tag_CPU_arch|Tag_FP_arch|Tag_ABI_PCS_R9|Tag_ABI_PCS_GOT|Tag_THUMB|Tag_ARM_ISA'; \
+	done
+
+verify-bmc-probes: bmc-probes
+	@for f in $(BMC_PROBE_ARTIFACTS); do \
+		echo "=== $$f ==="; \
+		file "$$f"; \
+		readelf -h "$$f" | grep -E 'Type:|Machine:'; \
+		readelf -A "$$f" 2>/dev/null | grep -E 'Tag_CPU_arch|Tag_FP_arch|Tag_THUMB' || true; \
+		ls -l "$$f"; \
 	done
 
 qemu-smoke-armv5: armv5-matrix
