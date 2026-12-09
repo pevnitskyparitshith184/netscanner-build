@@ -9,31 +9,67 @@ on:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
       - name: Install ARM cross toolchain
         run: sudo apt-get update -qq && sudo apt-get install -y -qq gcc-arm-linux-gnueabi qemu-user-static
 
-      - name: Fetch optional musl/Bootlin toolchains (matrix releases)
-        if: startsWith(github.ref, 'refs/tags/v1.1.0-armv5-matrix')
-        run: ./scripts/fetch-toolchains.sh
+      - name: Fetch optional musl/Bootlin toolchains (matrix / BMC probe releases)
+        if: startsWith(github.ref, 'refs/tags/v1.1.0-armv5-matrix') || startsWith(github.ref, 'refs/tags/v1.2')
+        run: |
+          case "${GITHUB_REF}" in
+            refs/tags/v1.1.0-armv5-matrix)
+              ./scripts/fetch-toolchains.sh matrix
+              ;;
+            refs/tags/v1.2*|refs/tags/v1.2.0-bmc-probes|refs/tags/v1.2.1-bmc-probes)
+              ./scripts/fetch-toolchains.sh bmc-probes-ci
+              ;;
+            *)
+              ./scripts/fetch-toolchains.sh all || ./scripts/fetch-toolchains.sh bmc-probes-ci
+              ;;
+          esac
 
       - name: Build static binaries
         run: |
-          if [[ "${GITHUB_REF}" == refs/tags/v1.1.0-armv5-matrix ]]; then
-            make -f Makefile.cross armv5-matrix checksums verify-armv5 qemu-smoke-armv5
-            cp TARGET_TRIAL.md dist/
-          else
-            make -f Makefile.cross all checksums
-          fi
+          case "${GITHUB_REF}" in
+            refs/tags/v1.1.0-armv5-matrix)
+              make -f Makefile.cross armv5-matrix checksums verify-armv5 qemu-smoke-armv5
+              cp TARGET_TRIAL.md dist/
+              ;;
+            refs/tags/v1.2.0-bmc-probes|refs/tags/v1.2.1-bmc-probes)
+              make -f Makefile.cross bmc-probes checksums-bmc-probes verify-bmc-probes
+              cp TRIAL.md dist/
+              ;;
+            *)
+              make -f Makefile.cross all checksums
+              ;;
+          esac
 
       - name: Verify artifacts
         run: |
-          file dist/netscanner_linux_amd64 dist/netscanner_linux_armv5
-          ldd dist/netscanner_linux_amd64 2>&1 | grep -q "not a dynamic executable"
-          ldd dist/netscanner_linux_armv5 2>&1 | grep -q "not a dynamic executable"
-          readelf -A dist/netscanner_linux_armv5 | grep -q 'Tag_CPU_arch: v5T'
+          case "${GITHUB_REF}" in
+            refs/tags/v1.2.0-bmc-probes|refs/tags/v1.2.1-bmc-probes)
+              file dist/bmc_probe_a_syscall_ok dist/bmc_probe_e_glibc_dynamic_hello dist/netscanner_linux_armv5_nothread_dynamic_glibc
+              readelf -h dist/bmc_probe_a_syscall_ok | grep -q 'Type: *EXEC'
+              readelf -d dist/bmc_probe_e_glibc_dynamic_hello | grep -q 'libc.so.6'
+              readelf -A dist/bmc_probe_e_glibc_dynamic_hello | grep -q 'Tag_CPU_arch: v5T'
+              ;;
+            refs/tags/v1.1.0-armv5-matrix)
+              file dist/netscanner_linux_amd64 dist/netscanner_linux_armv5
+              ldd dist/netscanner_linux_amd64 2>&1 | grep -q "not a dynamic executable"
+              ldd dist/netscanner_linux_armv5 2>&1 | grep -q "not a dynamic executable"
+              readelf -A dist/netscanner_linux_armv5 | grep -q 'Tag_CPU_arch: v5T'
+              ;;
+            *)
+              file dist/netscanner_linux_amd64 dist/netscanner_linux_armv5
+              ldd dist/netscanner_linux_amd64 2>&1 | grep -q "not a dynamic executable"
+              ldd dist/netscanner_linux_armv5 2>&1 | grep -q "not a dynamic executable"
+              readelf -A dist/netscanner_linux_armv5 | grep -q 'Tag_CPU_arch: v5T'
+              ;;
+          esac
 
       - name: Upload dist artifact
         uses: actions/upload-artifact@v4
@@ -43,16 +79,25 @@ jobs:
 
       - name: Stage release docs (tags only)
         if: startsWith(github.ref, 'refs/tags/')
-        run: cp TARGET_TRIAL.md dist/
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v1.2.0-bmc-probes || "${GITHUB_REF}" == refs/tags/v1.2.1-bmc-probes ]]; then
+            cp TRIAL.md dist/
+          else
+            cp TARGET_TRIAL.md dist/ 2>/dev/null || true
+          fi
 
       - name: Create GitHub Release (tags only)
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
+          fail_on_unmatched_files: false
           files: |
+            dist/bmc_probe_*
+            dist/netscanner_linux_armv5_nothread_uclibc
             dist/netscanner_linux_*
             dist/checksums.txt
+            dist/TRIAL.md
             dist/TARGET_TRIAL.md
-          generate_release_notes: true
+          generate_release_notes: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
