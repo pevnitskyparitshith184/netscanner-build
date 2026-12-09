@@ -68,10 +68,8 @@ fetch_uclibc() {
 
 case "$PROFILE" in
   bmc-probes-ci)
-    echo "Profile: bmc-probes-ci (Bootlin glibc required; musl/uClibc best-effort)"
+    echo "Profile: bmc-probes-ci (Bootlin glibc only; musl.cc skipped — unreachable from GHA)"
     fetch_bootlin_glibc
-    fetch_musl
-    fetch_uclibc
     ;;
   matrix)
     echo "Profile: matrix (musl + Bootlin glibc 2018.11)"
